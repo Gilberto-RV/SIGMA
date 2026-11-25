@@ -106,186 +106,126 @@ def train_attendance_model():
         print(f'❌ Error entrenando modelo de asistencia: {e}')
         return False
 
-def train_mobility_model():
-    """Entrenar modelo de predicción de demanda de movilidad"""
+def _train_next_day_classifier(records, target, labels, model_name, bundle_path, metadata_path):
+    """
+    Entrena un clasificador del nivel del día siguiente (etiquetado v3, ver labeling.py) y lo
+    compara contra la línea base de persistencia con una separación temporal.
+    """
+    import json
+    import joblib
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.metrics import classification_report
+    from labeling import (FEATURES, build_datasets, classification_metrics,
+                          persistence_baseline)
+
+    train, test, th, cutoff = build_datasets(records)
+    if len(train) < 30 or len(test) < 10:
+        print(f'❌ Datos insuficientes para {model_name}: {len(train)} de entrenamiento, {len(test)} de prueba')
+        return False
+
+    model = RandomForestClassifier(
+        n_estimators=200,
+        max_depth=10,
+        min_samples_leaf=3,
+        class_weight='balanced',
+        random_state=42,
+        n_jobs=-1,
+    )
+    model.fit(train[FEATURES], train[target])
+    y_pred = model.predict(test[FEATURES])
+
+    base_demand, base_saturation = persistence_baseline(test, th)
+    baseline = base_demand if target == 'mobility_demand' else base_saturation
+
+    metrics = classification_metrics(test[target], y_pred)
+    baseline_metrics = classification_metrics(test[target], baseline)
+    print(f'📏 Modelo:      {metrics}')
+    print(f'📏 Línea base:  {baseline_metrics}  (persistencia: mañana = hoy)')
+    present = sorted(test[target].unique(), key=lambda c: list(labels).index(c))
+    print(classification_report(test[target], y_pred, labels=present,
+                                target_names=[str(labels[c]) if isinstance(labels, dict) else str(c) for c in present],
+                                zero_division=0))
+
+    joblib.dump({'model': model, 'thresholds': th.to_dict(), 'features': FEATURES,
+                 'labeling_version': 3}, bundle_path)
+
+    # Origen de los datos: solo el generador marca sus registros; el resto queda "sin marca".
+    tagged = int((records['isSynthetic'] == True).sum()) if 'isSynthetic' in records.columns else 0  # noqa: E712
+    data_origin = {'synthetic_tagged': tagged, 'untagged': int(len(records) - tagged)}
+
+    metadata = {
+        'model_type': 'RandomForestClassifier',
+        'labeling_version': 3,
+        'labeling': 'Nivel del día siguiente con cuantiles del historial de cada edificio (solo entrenamiento)',
+        'validation': 'Separación temporal: entrenamiento antes de la fecha de corte, prueba después',
+        'trained_on': datetime.now().isoformat(),
+        'features': FEATURES,
+        'classes': [labels[c] if isinstance(labels, dict) else c for c in sorted(train[target].unique(), key=lambda c: list(labels).index(c))],
+        'period': {
+            'from': str(records['date'].min())[:10],
+            'to': str(records['date'].max())[:10],
+            'cutoff': str(cutoff)[:10],
+        },
+        'n_train': int(len(train)),
+        'n_test': int(len(test)),
+        'n_buildings': int(records['buildingId'].nunique()),
+        'data_origin': data_origin,
+        'metrics': metrics,
+        'baseline_persistence': baseline_metrics,
+        'accuracy': metrics['accuracy'],
+        'hyperparameters': {
+            'n_estimators': 200, 'max_depth': 10, 'min_samples_leaf': 3,
+            'class_weight': 'balanced', 'random_state': 42,
+        },
+    }
+    with open(metadata_path, 'w', encoding='utf-8') as f:
+        json.dump(metadata, f, indent=2, ensure_ascii=False)
+
+    print(f'💾 {model_name} guardado en {bundle_path}')
+    return True
+
+
+def _daily_records(days_back=None):
+    from data_extractor_updated import extract_building_daily_records
+    days_back = days_back or int(os.getenv('ML_TRAINING_DAYS', '400'))
+    return extract_building_daily_records(days_back=days_back)
+
+
+def train_mobility_model(records=None):
+    """Demanda de movilidad del día siguiente: Baja, Media o Alta respecto al historial del edificio."""
     print('\n' + '='*60)
-    print('2️⃣  MODELO DE PREDICCIÓN DE DEMANDA DE MOVILIDAD')
+    print('2️⃣  MODELO DE DEMANDA DE MOVILIDAD (día siguiente)')
     print('='*60)
-    
     try:
-        # Extraer datos
-        print('📊 Extrayendo datos de movilidad...')
-        df = extract_mobility_data(days_back=90)
-        
-        if len(df) < 10:
-            print('❌ No hay suficientes datos para entrenar')
-            return False
-        
-        # Importar librerías ML
-        from sklearn.model_selection import train_test_split
-        from sklearn.ensemble import RandomForestClassifier
-        from sklearn.metrics import accuracy_score, classification_report
-        from sklearn.preprocessing import LabelEncoder
-        import joblib
-        import json
-        
-        # Preparar features y target
-        feature_columns = ['viewCount', 'uniqueVisitors', 'dayOfWeek', 'hour', 'peakHour', 'eventsCount', 'averageViewDuration']
-        X = df[feature_columns]
-        y = df['mobility_demand']
-        
-        # Encodear target
-        le = LabelEncoder()
-        y_encoded = le.fit_transform(y)
-        
-        # Split
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y_encoded, test_size=0.2, random_state=42
-        )
-        
-        # Entrenar
-        print('🎯 Entrenando modelo...')
-        model = RandomForestClassifier(
-            n_estimators=100,
-            max_depth=10,
-            random_state=42,
-            class_weight='balanced'
-        )
-        model.fit(X_train, y_train)
-        
-        # Evaluar
-        y_pred = model.predict(X_test)
-        accuracy = accuracy_score(y_test, y_pred)
-        
-        print(f'📏 Accuracy: {accuracy:.4f}')
-        print('\n📊 Classification Report:')
-        print(classification_report(y_test, y_pred, target_names=le.classes_))
-        
-        # Guardar modelo
-        model_path = 'models/mobility_demand_predictor.pkl'
-        joblib.dump({
-            'model': model,
-            'label_encoder': le
-        }, model_path)
-        print(f'💾 Modelo guardado en {model_path}')
-        
-        # Guardar metadata
-        metadata = {
-            'model_type': 'RandomForestClassifier',
-            'trained_on': datetime.now().isoformat(),
-            'features': feature_columns,
-            'classes': le.classes_.tolist(),
-            'n_samples': len(df),
-            'accuracy': float(accuracy),
-            'hyperparameters': {
-                'n_estimators': 100,
-                'max_depth': 10,
-                'random_state': 42,
-                'class_weight': 'balanced'
-            }
-        }
-        
-        with open('models/mobility_demand_predictor_metadata.json', 'w') as f:
-            json.dump(metadata, f, indent=2)
-        
-        print('✅ Modelo de movilidad entrenado correctamente')
-        return True
-        
+        from labeling import DEMAND_LABELS
+        records = _daily_records() if records is None else records
+        return _train_next_day_classifier(
+            records, 'mobility_demand', DEMAND_LABELS, 'Modelo de movilidad',
+            'models/mobility_demand_predictor.pkl', 'models/mobility_demand_predictor_metadata.json')
     except Exception as e:
         print(f'❌ Error entrenando modelo de movilidad: {e}')
         import traceback
         traceback.print_exc()
         return False
 
-def train_saturation_model():
-    """Entrenar modelo de predicción de saturación"""
+
+def train_saturation_model(records=None):
+    """Saturación del día siguiente: Normal, Baja, Media o Alta según los cuantiles del edificio."""
     print('\n' + '='*60)
-    print('3️⃣  MODELO DE PREDICCIÓN DE NIVEL DE SATURACIÓN')
+    print('3️⃣  MODELO DE NIVEL DE SATURACIÓN (día siguiente)')
     print('='*60)
-    
     try:
-        # Extraer datos
-        print('📊 Extrayendo datos de saturación...')
-        df = extract_saturation_data(days_back=90)
-        
-        if len(df) < 10:
-            print('❌ No hay suficientes datos para entrenar')
-            return False
-        
-        # Importar librerías ML
-        from sklearn.model_selection import train_test_split
-        from sklearn.ensemble import RandomForestClassifier
-        from sklearn.metrics import accuracy_score, classification_report
-        import joblib
-        import json
-        
-        # Preparar features y target
-        feature_columns = ['viewCount', 'uniqueVisitors', 'peakVisits', 'averageViewDuration', 'popularityScore', 'type']
-        X = df[feature_columns]
-        y = df['saturationLevel']
-        
-        # Split
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.2, random_state=42
-        )
-        
-        # Entrenar
-        print('🎯 Entrenando modelo...')
-        model = RandomForestClassifier(
-            n_estimators=100,
-            max_depth=10,
-            random_state=42,
-            class_weight='balanced'
-        )
-        model.fit(X_train, y_train)
-        
-        # Evaluar
-        y_pred = model.predict(X_test)
-        accuracy = accuracy_score(y_test, y_pred)
-        
-        print(f'📏 Accuracy: {accuracy:.4f}')
-        
-        # Mapeo de niveles
-        saturation_labels = {0: 'Normal', 1: 'Baja', 2: 'Media', 3: 'Alta'}
-        unique_classes = sorted(y.unique())
-        class_names = [saturation_labels.get(c, f'Level_{c}') for c in unique_classes]
-        
-        print('\n📊 Classification Report:')
-        print(classification_report(y_test, y_pred, target_names=class_names, labels=unique_classes))
-        
-        # Guardar modelo
-        model_path = 'models/saturation_predictor.pkl'
-        joblib.dump(model, model_path)
-        print(f'💾 Modelo guardado en {model_path}')
-        
-        # Guardar metadata
-        metadata = {
-            'model_type': 'RandomForestClassifier',
-            'trained_on': datetime.now().isoformat(),
-            'features': feature_columns,
-            'classes': [int(c) for c in unique_classes],
-            'class_labels': saturation_labels,
-            'n_samples': len(df),
-            'accuracy': float(accuracy),
-            'hyperparameters': {
-                'n_estimators': 100,
-                'max_depth': 10,
-                'random_state': 42,
-                'class_weight': 'balanced'
-            }
-        }
-        
-        with open('models/saturation_predictor_metadata.json', 'w') as f:
-            json.dump(metadata, f, indent=2)
-        
-        print('✅ Modelo de saturación entrenado correctamente')
-        return True
-        
+        from labeling import SATURATION_LABELS
+        records = _daily_records() if records is None else records
+        return _train_next_day_classifier(
+            records, 'saturationLevel', SATURATION_LABELS, 'Modelo de saturación',
+            'models/saturation_predictor.pkl', 'models/saturation_predictor_metadata.json')
     except Exception as e:
         print(f'❌ Error entrenando modelo de saturación: {e}')
         import traceback
         traceback.print_exc()
         return False
+
 
 def main():
     """Entrenar todos los modelos"""
@@ -310,8 +250,9 @@ def main():
     
     # Entrenar cada modelo
     results['attendance'] = train_attendance_model()
-    results['mobility'] = train_mobility_model()
-    results['saturation'] = train_saturation_model()
+    daily_records = _daily_records()
+    results['mobility'] = train_mobility_model(daily_records)
+    results['saturation'] = train_saturation_model(daily_records)
     
     # Resumen final
     print('\n' + '='*60)

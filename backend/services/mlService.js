@@ -72,6 +72,13 @@ export const predictMobilityDemand = async (mobilityData) => {
       peakHour: mobilityData.peakHour,
       eventsCount: mobilityData.eventsCount || 0,
       averageViewDuration: mobilityData.averageViewDuration || 0,
+      peakVisits: mobilityData.peakVisits,
+      // Historial para el modelo de día siguiente (etiquetado v3); los indefinidos no se envían
+      buildingId: mobilityData.buildingId,
+      viewsMa7: mobilityData.viewsMa7,
+      viewsLastWeek: mobilityData.viewsLastWeek,
+      targetDayOfWeek: mobilityData.targetDayOfWeek,
+      targetEventsCount: mobilityData.targetEventsCount,
       date_time: mobilityData.date_time
     });
 
@@ -121,6 +128,12 @@ export const predictSaturation = async (saturationData) => {
       averageViewDuration: saturationData.averageViewDuration || 0,
       popularityScore: saturationData.popularityScore || 0,
       type: saturationData.type || 0, // 0 = Edificio, 1 = Evento
+      // Historial para el modelo de día siguiente (etiquetado v3); los indefinidos no se envían
+      buildingId: saturationData.buildingId,
+      viewsMa7: saturationData.viewsMa7,
+      viewsLastWeek: saturationData.viewsLastWeek,
+      targetDayOfWeek: saturationData.targetDayOfWeek,
+      targetEventsCount: saturationData.targetEventsCount,
       date_time: saturationData.date_time
     });
 

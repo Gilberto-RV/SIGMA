@@ -48,8 +48,10 @@ attendance_metadata = None
 mobility_model = None
 mobility_metadata = None
 mobility_label_encoder = None
+mobility_thresholds = None
 saturation_model = None
 saturation_metadata = None
+saturation_thresholds = None
 
 def load_attendance_model():
     """Cargar el modelo de predicción de asistencia"""
@@ -74,7 +76,7 @@ def load_attendance_model():
 
 def load_mobility_model():
     """Cargar el modelo de predicción de movilidad"""
-    global mobility_model, mobility_metadata, mobility_label_encoder
+    global mobility_model, mobility_metadata, mobility_label_encoder, mobility_thresholds
     
     model_path = f'{MODELS_DIR}/mobility_demand_predictor.pkl'
     metadata_path = f'{MODELS_DIR}/mobility_demand_predictor_metadata.json'
@@ -84,9 +86,11 @@ def load_mobility_model():
         if isinstance(loaded, dict) and 'model' in loaded:
             mobility_model = loaded['model']
             mobility_label_encoder = loaded.get('label_encoder')
+            mobility_thresholds = loaded.get('thresholds')
         else:
             mobility_model = loaded
             mobility_label_encoder = None
+            mobility_thresholds = None
             
         if os.path.exists(metadata_path):
             with open(metadata_path, 'r') as f:
@@ -97,7 +101,7 @@ def load_mobility_model():
 
 def load_saturation_model():
     """Cargar el modelo de predicción de saturación"""
-    global saturation_model, saturation_metadata
+    global saturation_model, saturation_metadata, saturation_thresholds
     
     model_path = f'{MODELS_DIR}/saturation_predictor.pkl'
     metadata_path = f'{MODELS_DIR}/saturation_predictor_metadata.json'
@@ -106,8 +110,10 @@ def load_saturation_model():
         loaded = joblib.load(model_path)
         if isinstance(loaded, dict) and 'model' in loaded:
             saturation_model = loaded['model']
+            saturation_thresholds = loaded.get('thresholds')
         else:
             saturation_model = loaded
+            saturation_thresholds = None
             
         if os.path.exists(metadata_path):
             with open(metadata_path, 'r') as f:
@@ -144,6 +150,13 @@ class MobilityPredictionRequest(BaseModel):
     eventsCount: int = 0
     averageViewDuration: float = 0.0
     date_time: str = None
+    peakVisits: int = None
+    # Etiquetado v3 (día siguiente). Opcionales: si faltan se usan valores neutros.
+    buildingId: str = None
+    viewsMa7: float = None
+    viewsLastWeek: float = None
+    targetDayOfWeek: int = None  # 0=Lunes, día que se predice
+    targetEventsCount: int = None
 
 class SaturationPredictionRequest(BaseModel):
     viewCount: int = 0
@@ -155,12 +168,20 @@ class SaturationPredictionRequest(BaseModel):
     popularityScore: float = 0.0
     type: int = 0  # 0 = Edificio, 1 = Evento
     date_time: str = None
+    # Etiquetado v3 (día siguiente). Opcionales: si faltan se usan valores neutros.
+    buildingId: str = None
+    viewsMa7: float = None
+    viewsLastWeek: float = None
+    targetDayOfWeek: int = None  # 0=Lunes, día que se predice
+    targetEventsCount: int = None
 
 class PredictionResponse(BaseModel):
     prediction: int
     confidence: float = 0.0
     model_type: str = "unknown"
     features_used: list = []
+    level: str = None    # Baja, Media o Alta (modelo v3)
+    horizon: str = None  # "dia_siguiente" en el modelo v3
 
 class SaturationPredictionResponse(BaseModel):
     saturationLevel: int  # 0=Normal, 1=Baja, 2=Media, 3=Alta
@@ -168,6 +189,41 @@ class SaturationPredictionResponse(BaseModel):
     confidence: float = 0.0
     model_type: str = "unknown"
     features_used: list = []
+    horizon: str = None
+
+def uses_next_day_model(metadata, thresholds):
+    return bool(metadata) and metadata.get('labeling_version') == 3 and bool(thresholds)
+
+
+def next_day_features(request, thresholds, day_of_week, events_today=0):
+    """
+    Variables del etiquetado v3 (ver labeling.py) a partir de la solicitud.
+    Lo que falte toma un valor neutro: igual al promedio histórico del edificio.
+    """
+    from labeling import FEATURES, Thresholds, add_features
+    th = Thresholds.from_dict(thresholds)
+    building = str(request.buildingId) if request.buildingId else '__sin_edificio__'
+    views = float(request.viewCount or 0)
+    ma7 = float(request.viewsMa7) if request.viewsMa7 is not None else views
+    last_week = float(request.viewsLastWeek) if request.viewsLastWeek is not None else ma7
+    peak = getattr(request, 'peakVisits', None)
+    if not peak:
+        peak = th.mean_peak.get(building, th.global_mean_peak)
+    target_dow = request.targetDayOfWeek if request.targetDayOfWeek is not None else (day_of_week + 1) % 7
+    target_events = request.targetEventsCount if request.targetEventsCount is not None else events_today
+    row = pd.DataFrame([{
+        'buildingId': building,
+        'viewCount': views,
+        'uniqueVisitors': float(request.uniqueVisitors or 0),
+        'peakVisits': float(peak),
+        'viewsMa7': ma7,
+        'viewsLastWeek': last_week,
+        'averageViewDuration': float(request.averageViewDuration or 0),
+        'targetDayOfWeek': int(target_dow),
+        'targetEventsCount': int(target_events or 0),
+    }])
+    return add_features(row, th)[FEATURES], FEATURES
+
 
 @app.get("/")
 async def root():
@@ -296,6 +352,20 @@ async def predict_mobility(request: MobilityPredictionRequest):
             hour = 12
         if peak_hour is None:
             peak_hour = hour
+
+        if uses_next_day_model(mobility_metadata, mobility_thresholds):
+            features, features_order = next_day_features(request, mobility_thresholds, day_of_week, request.eventsCount)
+            level = str(mobility_model.predict(features)[0])
+            confidence = float(max(mobility_model.predict_proba(features)[0]))
+            demand_map = {'Baja': 35, 'Media': 85, 'Alta': 160}
+            return PredictionResponse(
+                prediction=demand_map.get(level, 85),
+                confidence=confidence,
+                model_type=mobility_metadata.get('model_type', 'unknown'),
+                features_used=features_order,
+                level=level,
+                horizon='dia_siguiente'
+            )
         
         features_order = mobility_metadata.get('features', [
             'viewCount', 'uniqueVisitors', 'dayOfWeek', 'hour', 'peakHour', 'eventsCount', 'averageViewDuration'
@@ -368,6 +438,20 @@ async def predict_saturation(request: SaturationPredictionRequest):
             day_of_week = datetime.now().weekday()
         if hour is None:
             hour = 12
+
+        if uses_next_day_model(saturation_metadata, saturation_thresholds):
+            features, features_order = next_day_features(request, saturation_thresholds, day_of_week)
+            level = int(saturation_model.predict(features)[0])
+            confidence = float(max(saturation_model.predict_proba(features)[0]))
+            labels = {0: 'Normal', 1: 'Baja', 2: 'Media', 3: 'Alta'}
+            return SaturationPredictionResponse(
+                saturationLevel=level,
+                saturationLabel=labels.get(level, 'Normal'),
+                confidence=confidence,
+                model_type=saturation_metadata.get('model_type', 'unknown'),
+                features_used=features_order,
+                horizon='dia_siguiente'
+            )
         
         features_order = saturation_metadata.get('features', [
             'viewCount', 'uniqueVisitors', 'dayOfWeek', 'hour', 'peakVisits', 'averageViewDuration', 'type', 'popularityScore'

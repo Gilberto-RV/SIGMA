@@ -251,7 +251,7 @@ async function generateUserActivityLogs(startDate, endDate) {
           userAgent: randomChoice(userAgents),
           deviceType: randomChoice(DEVICE_TYPES),
           timestamp,
-          metadata: {}
+          metadata: { synthetic: true }
         });
       }
     }
@@ -335,7 +335,7 @@ async function generateBuildingAnalytics(startDate, endDate) {
         peakHours,
         dayOfWeek: DAYS_OF_WEEK[dayOfWeek],
         date,
-        metadata: {}
+        metadata: { synthetic: true }
       });
     }
     
@@ -407,7 +407,7 @@ async function generateEventAnalytics(startDate, endDate) {
         actualAttendance,
         popularityScore,
         date,
-        metadata: {}
+        metadata: { synthetic: true }
       });
     }
     
@@ -458,7 +458,7 @@ async function generateSystemMetrics(startDate, endDate) {
         unit: 'ms',
         endpoint: randomChoice(endpoints),
         timestamp,
-        metadata: {}
+        metadata: { synthetic: true }
       });
       
       // API Error Rate (bajo, pero ocasional)
@@ -470,7 +470,7 @@ async function generateSystemMetrics(startDate, endDate) {
           endpoint: randomChoice(endpoints),
           errorCode: randomChoice(['500', '404', '400', '401']),
           timestamp,
-          metadata: {}
+          metadata: { synthetic: true }
         });
       }
       
@@ -480,7 +480,7 @@ async function generateSystemMetrics(startDate, endDate) {
         value: randomFloat(10, 150) * activityWeight,
         unit: 'ms',
         timestamp,
-        metadata: {}
+        metadata: { synthetic: true }
       });
       
       // Active Users
@@ -489,7 +489,7 @@ async function generateSystemMetrics(startDate, endDate) {
         value: Math.floor(randomInt(5, 50) * activityWeight),
         unit: 'count',
         timestamp,
-        metadata: {}
+        metadata: { synthetic: true }
       });
       
       // Requests per minute
@@ -498,7 +498,7 @@ async function generateSystemMetrics(startDate, endDate) {
         value: Math.floor(randomInt(10, 200) * activityWeight),
         unit: 'count',
         timestamp,
-        metadata: {}
+        metadata: { synthetic: true }
       });
       
       // Memory Usage
@@ -507,7 +507,7 @@ async function generateSystemMetrics(startDate, endDate) {
         value: randomFloat(40, 85),
         unit: 'percentage',
         timestamp,
-        metadata: {}
+        metadata: { synthetic: true }
       });
       
       // CPU Usage
@@ -516,7 +516,7 @@ async function generateSystemMetrics(startDate, endDate) {
         value: randomFloat(20, 70) * activityWeight,
         unit: 'percentage',
         timestamp,
-        metadata: {}
+        metadata: { synthetic: true }
       });
     }
     

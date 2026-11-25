@@ -5,6 +5,47 @@ import BuildingAnalytics from '../../models/BigData/BuildingAnalytics.js';
 import Event from '../../models/Event.js';
 import Building from '../../models/Building.js';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Historial del edificio para los modelos de día siguiente del servicio de ML (etiquetado v3,
+ * ver backend/ml-service/labeling.py). Los campos que no se puedan calcular se omiten y el
+ * servicio usa valores neutros.
+ */
+const buildNextDayFeatures = async (buildingId, targetDate) => {
+  const history = await BuildingAnalytics.find({ buildingId, date: { $lte: targetDate } })
+    .sort({ date: -1 })
+    .limit(14)
+    .lean()
+    .catch(() => []);
+
+  const last7 = history.slice(0, 7);
+  const viewsMa7 = last7.length
+    ? last7.reduce((sum, a) => sum + (a.viewCount || 0), 0) / last7.length
+    : undefined;
+
+  const nextDay = new Date(targetDate.getTime() + DAY_MS);
+  const sameDayLastWeek = new Date(nextDay.getTime() - 7 * DAY_MS).toDateString();
+  const lastWeek = history.find((a) => a.date && new Date(a.date).toDateString() === sameDayLastWeek);
+
+  const targetEventsCount = await Event.countDocuments({
+    building_assigned: buildingId,
+    date_time: { $gte: nextDay, $lt: new Date(nextDay.getTime() + DAY_MS) }
+  }).catch(() => 0);
+
+  return {
+    buildingId: String(buildingId),
+    viewsMa7,
+    viewsLastWeek: lastWeek?.viewCount,
+    targetDayOfWeek: (nextDay.getDay() + 6) % 7, // 0 = lunes, como en el servicio de ML
+    targetEventsCount
+  };
+};
+
+/** Visitas en la hora de mayor afluencia del día. */
+const maxHourlyVisits = (peakHours = []) =>
+  peakHours.reduce((max, ph) => Math.max(max, ph.count || 0), 0);
+
 /**
  * Obtener predicción de asistencia para un evento
  */
@@ -219,7 +260,9 @@ export const getMobilityPrediction = async (req, res) => {
       peakHour: maxPeakHour,
       eventsCount: eventsCount,
       averageViewDuration: analytics?.averageViewDuration || 120,
-      date_time: targetDate.toISOString()
+      date_time: targetDate.toISOString(),
+      peakVisits: maxHourlyVisits(peakHours) || undefined,
+      ...(await buildNextDayFeatures(building._id, targetDate))
     };
 
     // Obtener predicción del ML Service
@@ -288,11 +331,13 @@ export const getSaturationPrediction = async (req, res) => {
         uniqueVisitors: analytics?.uniqueVisitors || 30,
         dayOfWeek: targetDate.getDay(),
         hour: targetDate.getHours() || 12,
-        peakVisits: totalPeakVisits || 20,
+        // Visitas en la hora pico (máximo por hora), igual que en el entrenamiento
+        peakVisits: maxHourlyVisits(peakHours) || totalPeakVisits || 20,
         averageViewDuration: analytics?.averageViewDuration || 120,
         popularityScore: 0,
         type: 0, // Edificio
-        date_time: targetDate.toISOString()
+        date_time: targetDate.toISOString(),
+        ...(await buildNextDayFeatures(building._id, targetDate))
       };
 
       const prediction = await mlService.predictSaturation(predictionData);

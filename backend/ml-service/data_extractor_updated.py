@@ -301,6 +301,71 @@ def extract_saturation_data(days_back=90):
     finally:
         client.close()
 
+def extract_building_daily_records(days_back=120):
+    """
+    Registros diarios por edificio CON FECHA, para el etiquetado v3 (ver labeling.py).
+    No calcula etiquetas: el nivel del día siguiente se asigna después, con umbrales
+    aprendidos solo del periodo de entrenamiento.
+
+    Columnas: buildingId, date, viewCount, uniqueVisitors, peakVisits,
+              averageViewDuration, eventsCount, isSynthetic (True o None)
+    """
+    db, client = connect_to_mongodb()
+
+    try:
+        cutoff_date = datetime.now() - timedelta(days=days_back)
+
+        analytics = list(db.building_analytics.find(
+            {'date': {'$gte': cutoff_date}},
+            {'buildingId': 1, 'date': 1, 'viewCount': 1, 'uniqueVisitors': 1,
+             'peakHours': 1, 'averageViewDuration': 1, 'metadata': 1}
+        ))
+
+        # El modelo Event guarda el edificio en building_assigned (lista) y la fecha en date_time.
+        events_by_building_day = {}
+        for ev in db.events.find({'date_time': {'$gte': cutoff_date}},
+                                 {'building_assigned': 1, 'date_time': 1}):
+            ev_date = ev.get('date_time')
+            if not ev_date:
+                continue
+            for b_id in ev.get('building_assigned') or []:
+                key = (str(b_id), ev_date.strftime('%Y-%m-%d'))
+                events_by_building_day[key] = events_by_building_day.get(key, 0) + 1
+
+        rows = []
+        for a in analytics:
+            date = a.get('date')
+            building_id = a.get('buildingId')
+            if not date or not building_id:
+                continue
+            peak_hours = a.get('peakHours') or []
+            peak_visits = max((ph.get('count', 0) for ph in peak_hours), default=0)
+            metadata = a.get('metadata') or {}
+            rows.append({
+                'buildingId': str(building_id),
+                'date': date,
+                'viewCount': a.get('viewCount', 0) or 0,
+                'uniqueVisitors': a.get('uniqueVisitors', 0) or 0,
+                'peakVisits': peak_visits,
+                'averageViewDuration': a.get('averageViewDuration', 0) or 0,
+                'eventsCount': events_by_building_day.get((str(building_id), date.strftime('%Y-%m-%d')), 0),
+                # True = generado (marcado por generateFakeBigData.js); None = sin marca
+                # (registro real o generado antes de que existiera la marca).
+                'isSynthetic': True if metadata.get('synthetic') is True else None,
+            })
+
+        df = pd.DataFrame(rows)
+
+        data_dir = Path(__file__).parent / 'data'
+        data_dir.mkdir(exist_ok=True)
+        csv_path = data_dir / f'building_daily_{datetime.now().strftime("%Y%m%d")}.csv'
+        df.to_csv(csv_path, index=False)
+
+        print(f'✅ Registros diarios por edificio: {len(df)} (guardados en {csv_path})')
+        return df
+    finally:
+        client.close()
+
 def verify_data_quality():
     """Verificar la calidad de los datos extraídos"""
     print('\n🔍 VERIFICACIÓN DE CALIDAD DE DATOS')
