@@ -46,6 +46,27 @@ Una segunda corrida con 121 días recién generados en una base en memoria dio u
 
 El generador produce variaciones diarias casi aleatorias, salvo que el fin de semana tiene menos actividad. Por eso ni el modelo ni la línea base pueden anticipar mucho, y los valores son bajos. La prueba `test_model_beats_persistence_on_weekly_pattern` comprueba que el modelo sí supera a la línea base cuando existe un patrón semanal. Las métricas útiles saldrán al reentrenar con registros reales de uso (tarea ML2).
 
+## Escenario simulado de semestre (`campus_scenario.py`)
+
+Es un simulador propio, independiente de `generateFakeBigData.js`, que reproduce la estructura esperada de un semestre en el ITA. Sus supuestos están en el encabezado del script:
+
+- repunte de búsquedas de los alumnos de nuevo ingreso durante las tres primeras semanas (x2.2 que decae a x1.0);
+- clases entre semana y fines de semana tranquilos;
+- días inhábiles y semanas de parciales;
+- eventos programados que elevan la demanda ese día y el anterior;
+- inercia de un día a otro.
+
+Cubre 13 edificios del 17 de agosto al 18 de diciembre de 2026 (1,612 días-edificio). Todos los registros se marcan como sintéticos.
+
+F1 macro en 6 corridas con semillas distintas (corte alrededor del 24 de noviembre):
+
+| Modelo | Modelo, promedio (rango) | Línea base, promedio (rango) |
+| --- | --- | --- |
+| Demanda de movilidad | 0.77 (0.72–0.81) | 0.55 (0.54–0.57) |
+| Saturación | 0.40 (0.34–0.43) | 0.36 (0.32–0.40) |
+
+Cuando los datos tienen estructura de semestre, el modelo de demanda supera ampliamente a la persistencia. El de saturación mejora poco porque, en el escenario, la proporción de visitas en la hora pico varía al azar cada día. Para reproducirlo: `venv\Scripts\python campus_scenario.py`.
+
 ## Cómo reentrenar
 
 ```powershell
