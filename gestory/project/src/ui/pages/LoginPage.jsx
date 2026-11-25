@@ -40,7 +40,7 @@ export function LoginPage() {
             <Building2 size={40} />
           </div>
           <h1>Gestory</h1>
-          <p>Panel de administración de SIGMA-BULL</p>
+          <p>Panel de administración de SIGMA-Bull</p>
         </div>
 
         <form className="login-form" onSubmit={handleSubmit(onSubmit)}>

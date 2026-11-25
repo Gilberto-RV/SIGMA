@@ -31,7 +31,7 @@ export function Sidebar({ collapsed, onToggle }) {
           {!collapsed && (
             <span className="logo-text">
               Gestory
-              <small>SIGMA-BULL</small>
+              <small>SIGMA-Bull</small>
             </span>
           )}
         </div>

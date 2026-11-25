@@ -1,13 +1,17 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+// Nombre oficial de la app (decisión D2, 25-nov-2026). Los temas solo cambian colores; antes cada
+// tema traía otro nombre ("Nabi-Go Campus", "UT Campus Guía", "Eco-Campus Guide").
+export const APP_NAME = 'SIGMA-Bull';
+
 // Los colores de estado (success, warning, error, info) tienen contraste ≥ 4.5:1 sobre blanco
 // (WCAG 2.1 AA); primarySoft es el fondo claro para chips y elementos seleccionados.
 export const THEMES = {
   nabigo: {
     id: 'nabigo',
-    name: 'Nabi-Go Premium',
-    appName: 'Nabi-Go Campus',
+    name: 'Azul SIGMA',
+    appName: APP_NAME,
     primary: '#0a3a60',
     secondary: '#318ce7',
     background: '#ffffff',
@@ -33,8 +37,8 @@ export const THEMES = {
   },
   university: {
     id: 'university',
-    name: 'Universidad Tecnológica',
-    appName: 'UT Campus Guía',
+    name: 'Guinda y oro',
+    appName: APP_NAME,
     primary: '#800020', // Guinda
     secondary: '#d4af37', // Oro / Gold
     background: '#ffffff',
@@ -60,8 +64,8 @@ export const THEMES = {
   },
   ecocampus: {
     id: 'ecocampus',
-    name: 'Eco-Campus Corporativo',
-    appName: 'Eco-Campus Guide',
+    name: 'Verde y naranja',
+    appName: APP_NAME,
     primary: '#1e8449', // Verde esmeralda
     secondary: '#f39c12', // Naranja cálido
     background: '#ffffff',

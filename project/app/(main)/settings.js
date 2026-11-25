@@ -40,7 +40,7 @@ export default function SettingsScreen() {
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.primary }]} accessibilityRole="header">Tema de color</Text>
           <Text style={[styles.sectionHint, { color: theme.gray[700] }]}>
-            Cambia los colores y el nombre que muestra la app.
+            Cambia los colores de la app.
           </Text>
           <View style={styles.themeSelectorContainer} accessibilityRole="radiogroup">
             {Object.values(THEMES).map((item) => {
