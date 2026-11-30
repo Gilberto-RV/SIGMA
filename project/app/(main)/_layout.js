@@ -42,7 +42,7 @@ export default function MainLayout() {
           name="index"
           options={{
             drawerLabel: 'Mapa',
-            title: 'Mapa del Instituto',
+            title: 'Mapa',
           }}
         />
         <Drawer.Screen
