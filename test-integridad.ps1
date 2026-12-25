@@ -1,4 +1,4 @@
-# Script de Pruebas de Integridad del Proyecto INNOVATEC
+﻿# Script de Pruebas de Integridad del Proyecto INNOVATEC
 # Verifica que todos los servicios estén funcionando correctamente
 # Uso: .\test-integridad.ps1
 
@@ -49,11 +49,39 @@ function Test-HTTPEndpoint {
             Content = $response.Content
         }
     } catch {
+        # Invoke-WebRequest lanza excepción con 4xx/5xx; se conserva el código para distinguir
+        # un endpoint protegido (401/403) de un servicio caído (sin respuesta).
+        $code = $null
+        if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
         return @{
             Success = $false
+            StatusCode = $code
             Error = $_.Exception.Message
         }
     }
+}
+
+# Sesión opcional de prueba: si se definen SIGMA_TEST_EMAIL y SIGMA_TEST_PASSWORD (de un usuario de
+# prueba, nunca escritos en este archivo), los endpoints protegidos se prueban con token JWT.
+# Sin esas variables se verifica que respondan 401, es decir, que existan y exijan autenticación.
+$authHeaders = @{}
+if ($env:SIGMA_TEST_EMAIL -and $env:SIGMA_TEST_PASSWORD) {
+    try {
+        $loginBody = @{ email = $env:SIGMA_TEST_EMAIL; password = $env:SIGMA_TEST_PASSWORD } | ConvertTo-Json
+        $login = Invoke-RestMethod -Uri "http://localhost:5000/api/auth/login" -Method POST -Body $loginBody -ContentType "application/json" -TimeoutSec 5
+        if ($login.token) { $authHeaders = @{ Authorization = "Bearer $($login.token)" } }
+    } catch {
+        Write-Host "No se pudo iniciar sesión con el usuario de prueba; se verificará que los endpoints exijan autenticación." -ForegroundColor Yellow
+    }
+}
+$modoAuth = if ($authHeaders.Count -gt 0) { "con sesión de prueba" } else { "sin sesión: se espera 401" }
+
+# Endpoint protegido: con sesión debe responder 200 (o 403 si el rol no alcanza); sin sesión, 401.
+function Test-ProtectedEndpoint {
+    param([string]$Url)
+    $result = Test-HTTPEndpoint -Url $Url -Headers $authHeaders
+    if ($authHeaders.Count -gt 0) { return ($result.StatusCode -eq 200 -or $result.StatusCode -eq 403) }
+    return ($result.StatusCode -eq 401)
 }
 
 # Función para ejecutar un test
@@ -110,23 +138,17 @@ Run-Test "Backend responde en / (root)" {
     $result.Success
 }
 
-# Test 5: API de Edificios
-Run-Test "API de edificios responde" {
-    $result = Test-HTTPEndpoint -Url "http://localhost:5000/api/buildings"
-    $result.Success -and $result.StatusCode -eq 200
+# Tests 5 a 7: endpoints protegidos con JWT desde la Fase 1 (ver Test-ProtectedEndpoint)
+Run-Test "API de edificios responde ($modoAuth)" {
+    Test-ProtectedEndpoint -Url "http://localhost:5000/api/buildings"
 }
 
-# Test 6: API de Eventos
-Run-Test "API de eventos responde" {
-    $result = Test-HTTPEndpoint -Url "http://localhost:5000/api/events"
-    $result.Success -and $result.StatusCode -eq 200
+Run-Test "API de eventos responde ($modoAuth)" {
+    Test-ProtectedEndpoint -Url "http://localhost:5000/api/events"
 }
 
-# Test 7: API de Big Data (requiere autenticación)
-Run-Test "API de Big Data existe" {
-    $result = Test-HTTPEndpoint -Url "http://localhost:5000/api/bigdata/dashboard"
-    # Puede retornar 401 (no autenticado) o 200 (si hay token)
-    $result.Success -and ($result.StatusCode -eq 200 -or $result.StatusCode -eq 401)
+Run-Test "API de Big Data responde ($modoAuth)" {
+    Test-ProtectedEndpoint -Url "http://localhost:5000/api/bigdata/dashboard"
 }
 
 Write-Host ""
@@ -209,12 +231,12 @@ Run-Test "Backend puede comunicarse con ML Service" {
     }
 }
 
-# Test 14: Verificar conexión MongoDB (indirecto - si el backend responde, MongoDB probablemente está conectado)
-Run-Test "Backend conectado a MongoDB (verificación indirecta)" {
-    # Si el backend puede responder a endpoints que requieren DB, MongoDB está conectado
-    $result = Test-HTTPEndpoint -Url "http://localhost:5000/api/buildings"
-    # Si retorna 200 o 500 (pero no timeout), significa que se conectó a MongoDB
-    $result.Success
+# Test 14: Verificar conexión MongoDB: el backend informa el estado de la base en / y la lectura
+# pública de capas geoespaciales (/api/geo) se sirve desde MongoDB sin iniciar sesión.
+Run-Test "Backend conectado a MongoDB (estado en / y lectura de /api/geo)" {
+    $root = Test-HTTPEndpoint -Url "http://localhost:5000/"
+    $geo = Test-HTTPEndpoint -Url "http://localhost:5000/api/geo"
+    $root.Success -and ($root.Content -match '"database"\s*:\s*"connected"') -and $geo.Success -and $geo.StatusCode -eq 200
 }
 
 Write-Host ""

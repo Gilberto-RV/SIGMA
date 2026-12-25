@@ -1,0 +1,32 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "start",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "start"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "backend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "backend", "run", "start"],
+      "port": 5000
+    },
+    {
+      "name": "ml-service",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location backend/ml-service; $env:PYTHONUTF8='1'; .\\venv\\Scripts\\python.exe -m uvicorn api:app --host 127.0.0.1 --port 8000"],
+      "port": 8000
+    },
+    {
+      "name": "gestory",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "gestory/project", "run", "dev"],
+      "port": 5173
+    }
+  ]
+}

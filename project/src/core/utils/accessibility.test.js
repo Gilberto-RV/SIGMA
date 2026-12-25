@@ -62,13 +62,16 @@ let code = null;
 try { await onlyStairs.calculateRoute('A', 'B', { accessible: true }); } catch (e) { code = e.code; }
 assert(code === 'NO_ACCESSIBLE_ROUTE', 'Debe avisar que no hay ruta accesible');
 
-// 4. Datos reales del campus (aún sin atributos): misma ruta en ambos modos, todo "desconocido"
+// 4. Red del campus con el conjunto de prueba de atributos (tramos con atributos_origen = "prueba"):
+//    el tramo C-3 tiene escaleras sin rampa, así que la ruta accesible a EE-12 toma otro camino.
 const campus = new DijkstraRoutingService({ geoJsonFeatures: [...campusGeo.entradas.features, ...campusGeo.caminos.features] });
 const origin = { latitude: 19.40719130839912, longitude: -98.12107448617152 };
 const r1 = await campus.calculateRoute(origin, 'EE-12');
 const r2 = await campus.calculateRoute(origin, 'EE-12', { accessible: true });
-assert(r1.metadata.nodePath.join() === r2.metadata.nodePath.join(), 'Sin datos, la ruta accesible no cambia');
-assert(r2.metadata.accessibility.unknown === r2.metadata.accessibility.total, 'Todos los tramos del campus aún son desconocidos');
+assert(r1.metadata.accessibility.blocked >= 1, 'La ruta normal pasa por las escaleras de C-3');
+assert(r2.metadata.accessibility.blocked === 0, 'La ruta accesible no usa tramos bloqueados');
+assert(r1.metadata.nodePath.join() !== r2.metadata.nodePath.join(), 'Con escaleras en el camino corto, la ruta accesible cambia');
+assert(r2.distanceMeters > r1.distanceMeters, 'El desvío accesible es más largo');
 
 // 5. Resumen sobre una ruta vacía
 assert(summarizePathAccessibility(['A']).total === 0, 'Ruta de un nodo no tiene tramos');
